@@ -15,7 +15,7 @@ class MiniLM(nn.Module):
         self.lm_head = nn.Linear(hidden_size, vocabulary_size, bias=False)
         self.lm_head.weight = self.embedding.weight
 
-    def forward(self, input_ids):
+    def forward(self, input_ids, attention_mask=None):
         token_vectors = self.embedding(input_ids)
         query = self.q_proj(token_vectors)
         key = self.k_proj(token_vectors)
@@ -33,7 +33,12 @@ class MiniLM(nn.Module):
         masked_scores = attention_scores.masked_fill(
             future_positions, float("-inf")
         )
-
+        if attention_mask is not None:
+            key_mask = attention_mask.unsqueeze(1)
+            padding_positions = key_mask == 0
+            masked_scores = masked_scores.masked_fill(
+                padding_positions, float("-inf")
+            )
         attention_weights = torch.softmax(masked_scores, dim=-1)
         context = attention_weights @ value
         logits = self.lm_head(context)

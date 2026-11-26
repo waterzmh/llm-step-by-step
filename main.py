@@ -2,10 +2,23 @@ import torch
 from torch.nn import functional as F
 
 from model import MiniLM
+from data import encode_completion
 
-vocabulary = ["<bos>", "我", "爱", "学习", "。", "你", "模型", "<eos>"]
+vocabulary = ["<bos>", "我", "爱", "学习", "。", "你", "模型", "<eos>", "<pad>"]
 vocabulary_size = len(vocabulary)
-input_ids = torch.tensor([[0, 1, 2, 3, 4, 7]], dtype=torch.long)
+
+token_to_id = {}
+for token_id, token in enumerate(vocabulary):
+    token_to_id[token] = token_id
+
+ids, label_ids = encode_completion("我 爱", "学习 。", token_to_id)
+input_ids = torch.tensor([ids], dtype=torch.long)
+attention_mask = torch.ones_like(input_ids)
+labels = torch.tensor([label_ids], dtype=torch.long)
+
+print("input_ids：", input_ids)
+print("attention_mask：", attention_mask)
+print("labels：", labels)
 
 torch.manual_seed(42)
 model = MiniLM(vocabulary_size, hidden_size=4)
@@ -14,13 +27,15 @@ optimizer = torch.optim.SGD(model.parameters(), lr=0.001)
 for step in range(1, 11):
     optimizer.zero_grad(set_to_none=True)
 
-    logits = model(input_ids)
+    logits = model(input_ids, attention_mask=attention_mask)
     prediction_logits = logits[:, :-1, :]
-    target_ids = input_ids[:, 1:]
+    target_ids = labels[:, 1:]
 
     flat_logits = prediction_logits.reshape(-1, vocabulary_size)
     flat_targets = target_ids.reshape(-1)
-    loss = F.cross_entropy(flat_logits, flat_targets)
+    loss = F.cross_entropy(
+        flat_logits, flat_targets, ignore_index=-100
+    )
 
     loss_value = loss.item()
     loss.backward()
@@ -29,7 +44,7 @@ for step in range(1, 11):
 
 
 model.eval()
-prompt_ids = input_ids[:, :2]  # <bos> 我
+prompt_ids = input_ids[:1, :2]  # <bos> 我
 
 with torch.no_grad():
     prompt_logits = model(prompt_ids)

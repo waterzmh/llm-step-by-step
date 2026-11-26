@@ -17,6 +17,14 @@
 
 - [torch.no_grad，PyTorch 2.9](https://docs.pytorch.org/docs/2.9/generated/torch.no_grad.html)：在单token预测时关闭此次计算的梯度记录。
 
+- [str.split，Python 3.13](https://docs.python.org/3.13/library/stdtypes.html#str.split)：按空白切分显式分隔的教学文本。
+
+- [enumerate，Python 3.13](https://docs.python.org/3.13/library/functions.html#enumerate)：同时取得词表下标与token，默认从0编号。
+
+- [交叉熵，PyTorch 2.9](https://docs.pytorch.org/docs/2.9/generated/torch.nn.functional.cross_entropy.html)：使用ignore_index=-100跳过PAD目标，只对有效目标计算平均loss。
+
+- [unsqueeze，PyTorch 2.9](https://docs.pytorch.org/docs/2.9/generated/torch.unsqueeze.html)：把[B,T]的输入mask扩展为[B,1,T]，沿key列广播到注意力分数。
+
 ## Gaps
 
 - 后续遇到新的调用时再补对应一手资料。
