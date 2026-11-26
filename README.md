@@ -48,7 +48,7 @@ VS Code 使用 `Python: Select Interpreter`，选择本项目的 `.venv/bin/pyth
 
 ## 02｜Tokenizer、训练数据与标签
 
-当前分支：`02_tokenizer_data_labels`；继承第01章本地提交 `9d29d57`。
+对应分支：`02_tokenizer_data_labels`；继承第01章本地提交 `9d29d57`。
 
 - **继承了什么**：`MiniLM`、8项词表、10轮SGD训练和单token预测。
 - **本章新增什么**：先手敲教学用空格分词与token编号编码，后续再增加padding、mask与labels。
@@ -57,3 +57,11 @@ VS Code 使用 `Python: Select Interpreter`，选择本项目的 `.venv/bin/pyth
 本步使用显式空格文本`我 爱 学习 。`，生成`[0, 1, 2, 3, 4, 7]`。空格标明token边界；这个教学编码器不负责无空格中文的自动分词，遇到词表外token时明确报错。
 
 第02章仍属于学习路线第一部分；第03章开始时提醒进入第二部分。
+
+## 03｜Attention、RoPE 与 GQA
+
+当前分支：`03_attention_rope_gqa`，继承第 02 章提交 `6c67b39`。本章是第二部分的起点。
+
+- **继承了什么**：文本编码、续写标签、因果与 PAD 遮罩、10 轮 SGD 训练。
+- **本章新增什么**：先把单头注意力改为双头，再学习 RoPE 与 GQA。
+- **最短阅读顺序**：`main.py` 中的头数配置 → `model.py` 中的拆头、分头计算、合头 → 运行 `main.py`。

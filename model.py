@@ -3,43 +3,99 @@ from torch import nn
 
 
 class MiniLM(nn.Module):
-    def __init__(self, vocabulary_size, hidden_size):
+    def __init__(
+        self, vocabulary_size, hidden_size, num_heads=1, num_kv_heads=None
+    ):
         super().__init__()
+        if num_heads < 1 or hidden_size % num_heads != 0:
+            raise ValueError("头数必须为正，且 hidden_size 必须能被头数整除")
+        if num_kv_heads is None:
+            num_kv_heads = num_heads
+        if num_kv_heads < 1 or num_heads % num_kv_heads != 0:
+            raise ValueError("K/V 头数必须为正，且能整除 Q 头数")
+
         self.hidden_size = hidden_size
+        self.num_heads = num_heads
+        self.num_kv_heads = num_kv_heads
+        self.head_dim = hidden_size // num_heads
+        if self.head_dim % 2 != 0:
+            raise ValueError("RoPE 要求每个头的维度是偶数")
+
+        self.queries_per_kv_head = num_heads // num_kv_heads
+        kv_size = num_kv_heads * self.head_dim
 
         self.embedding = nn.Embedding(vocabulary_size, hidden_size)
         self.q_proj = nn.Linear(hidden_size, hidden_size, bias=False)
-        self.k_proj = nn.Linear(hidden_size, hidden_size, bias=False)
-        self.v_proj = nn.Linear(hidden_size, hidden_size, bias=False)
+        self.k_proj = nn.Linear(hidden_size, kv_size, bias=False)
+        self.v_proj = nn.Linear(hidden_size, kv_size, bias=False)
 
         self.lm_head = nn.Linear(hidden_size, vocabulary_size, bias=False)
         self.lm_head.weight = self.embedding.weight
 
     def forward(self, input_ids, attention_mask=None):
+        batch_size, sequence_length = input_ids.shape
+        head_shape = (batch_size, sequence_length, self.num_heads, self.head_dim)
+        kv_shape = (batch_size, sequence_length, self.num_kv_heads, self.head_dim)
         token_vectors = self.embedding(input_ids)
+
         query = self.q_proj(token_vectors)
         key = self.k_proj(token_vectors)
         value = self.v_proj(token_vectors)
 
+        # [批次, 位置, 特征] → [批次, 头, 位置, 每头特征]
+        query = query.reshape(head_shape).transpose(1, 2)
+        key = key.reshape(kv_shape).transpose(1, 2)
+        value = value.reshape(kv_shape).transpose(1, 2)
+
+        positions = torch.arange(
+            sequence_length, device=query.device, dtype=torch.float32
+        )
+        pair_indices = torch.arange(
+            0, self.head_dim, 2, device=query.device, dtype=torch.float32
+        )
+        inv_freq = 10000.0 ** (-pair_indices / self.head_dim)
+        angles = positions[:, None] * inv_freq[None, :]
+        cos = angles.cos().to(query.dtype)
+        sin = angles.sin().to(query.dtype)
+
+        query = apply_rope(query, cos, sin)
+        key = apply_rope(key, cos, sin)
+
+        key = torch.repeat_interleave(key, self.queries_per_kv_head, dim=1)
+        value = torch.repeat_interleave(value, self.queries_per_kv_head, dim=1)
+
+
         transposed_key = key.transpose(-2, -1)
         attention_scores = query @ transposed_key
-        attention_scores = attention_scores / (self.hidden_size ** 0.5)
+        attention_scores = attention_scores / (self.head_dim ** 0.5)
 
-        sequence_length = input_ids.shape[1]
         all_positions = torch.ones(
-            sequence_length, sequence_length, dtype=torch.bool
+            sequence_length, sequence_length, dtype=torch.bool,
+            device=input_ids.device,
         )
         future_positions = all_positions.triu(diagonal=1)
         masked_scores = attention_scores.masked_fill(
             future_positions, float("-inf")
         )
+
         if attention_mask is not None:
-            key_mask = attention_mask.unsqueeze(1)
+            key_mask = attention_mask[:, None, None, :]
             padding_positions = key_mask == 0
             masked_scores = masked_scores.masked_fill(
                 padding_positions, float("-inf")
             )
+
         attention_weights = torch.softmax(masked_scores, dim=-1)
         context = attention_weights @ value
-        logits = self.lm_head(context)
-        return logits
+
+        # 先把位置轴换回来，再拼接同一位置的两个头。
+        context = context.transpose(1, 2)
+        context = context.reshape(batch_size, sequence_length, self.hidden_size)
+        return self.lm_head(context)
+
+# 旋转位置编码（RoPE）函数
+def apply_rope(x, cos, sin):
+    first_half, second_half = x.chunk(2, dim=-1)
+    rotated_first = first_half * cos - second_half * sin
+    rotated_second = first_half * sin + second_half * cos
+    return torch.cat((rotated_first, rotated_second), dim=-1)

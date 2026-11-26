@@ -21,13 +21,15 @@ print("attention_mask：", attention_mask)
 print("labels：", labels)
 
 torch.manual_seed(42)
-model = MiniLM(vocabulary_size, hidden_size=4)
+model = MiniLM(vocabulary_size, hidden_size=4, num_heads=2, num_kv_heads=1)
 optimizer = torch.optim.SGD(model.parameters(), lr=0.001)
 
 for step in range(1, 11):
     optimizer.zero_grad(set_to_none=True)
 
     logits = model(input_ids, attention_mask=attention_mask)
+    if step == 1:
+        print("训练 logits 形状：", logits.shape)
     prediction_logits = logits[:, :-1, :]
     target_ids = labels[:, 1:]
 
@@ -44,7 +46,7 @@ for step in range(1, 11):
 
 
 model.eval()
-prompt_ids = input_ids[:1, :2]  # <bos> 我
+prompt_ids = input_ids[:1, :3]  # <bos> 我 爱
 
 with torch.no_grad():
     prompt_logits = model(prompt_ids)
