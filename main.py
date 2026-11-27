@@ -4,6 +4,8 @@ from torch.nn import functional as F
 from model import MiniLM
 from data import encode, encode_completion
 from pathlib import Path
+from generation import generate_completion
+
 
 vocabulary = ["<bos>", "我", "爱", "学习", "。", "你", "模型", "<eos>", "<pad>"]
 vocabulary.extend(["<user>", "<assistant>", "<think>", "</think>"])
@@ -31,7 +33,13 @@ print("attention_mask：", attention_mask)
 print("labels：", labels)
 
 torch.manual_seed(42)
-model = MiniLM(vocabulary_size, hidden_size=4, num_heads=2, num_kv_heads=1)
+model_config = {
+    "vocabulary_size": vocabulary_size,
+    "hidden_size": 4,
+    "num_heads": 2,
+    "num_kv_heads": 1,
+}
+model = MiniLM(**model_config)
 
 pretrain_dir = Path(__file__).resolve().parent / "runs" / "learning-06-pretrain"
 weights = torch.load(pretrain_dir / "weights.pt", map_location="cpu", weights_only=True)
@@ -64,29 +72,27 @@ for step in range(1, 201):
     if step == 1 or step % 100 == 0:
         print(f"第 {step} 步 | 更新前 loss：{loss.item():.6f}")
 
+run_dir = Path(__file__).resolve().parent / "runs" / "learning-08-inference"
+run_dir.mkdir(parents=True, exist_ok=True)
+
+model_path = run_dir / "model.pt"
+torch.save(
+    {
+        "model_config": model_config,
+        "vocabulary": vocabulary,
+        "model_state_dict": model.state_dict(),
+    },
+    model_path,
+)
+print(f"推理文件已保存：{model_path}")
+
 model.eval()
 correct = 0
 
 
-def generate_completion(prompt, max_new_tokens=6):
-    sequence = encode(prompt, token_to_id)[:-1]  # 去掉提示末尾的 <eos>
-    generated_ids = []
-
-    with torch.no_grad():
-        for _ in range(max_new_tokens):
-            prefix = torch.tensor([sequence], dtype=torch.long)
-            next_id = model(prefix)[0, -1].argmax().item()
-
-            generated_ids.append(next_id)
-            sequence.append(next_id)
-
-            if next_id == token_to_id["<eos>"]:
-                break
-
-    return generated_ids
 
 for prompt, answer in samples:
-    generated_ids = generate_completion(prompt)
+    generated_ids = generate_completion(model, prompt, token_to_id)
     expected_ids = encode(answer, token_to_id)[1:]  # 去掉 <bos>，保留 <eos>
     matched = generated_ids == expected_ids
     correct += int(matched)

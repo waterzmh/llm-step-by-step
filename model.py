@@ -40,8 +40,9 @@ class MiniLM(nn.Module):
         self.lm_head = nn.Linear(hidden_size, vocabulary_size, bias=False)
         self.lm_head.weight = self.embedding.weight
 
-    def forward(self, input_ids, attention_mask=None):
+    def forward(self, input_ids, attention_mask=None, *, past_kv=None, use_cache=False):
         batch_size, sequence_length = input_ids.shape
+        past_length = 0 if past_kv is None else past_kv[0].shape[-2]
         head_shape = (batch_size, sequence_length, self.num_heads, self.head_dim)
         kv_shape = (batch_size, sequence_length, self.num_kv_heads, self.head_dim)
         token_vectors = self.embedding(input_ids)
@@ -57,7 +58,7 @@ class MiniLM(nn.Module):
         value = value.reshape(kv_shape).transpose(1, 2)
 
         positions = torch.arange(
-            sequence_length, device=query.device, dtype=torch.float32
+            past_length, past_length + sequence_length, device=query.device
         )
         pair_indices = torch.arange(
             0, self.head_dim, 2, device=query.device, dtype=torch.float32
@@ -69,7 +70,11 @@ class MiniLM(nn.Module):
 
         query = apply_rope(query, cos, sin)
         key = apply_rope(key, cos, sin)
-
+        if past_kv is not None:
+            past_key, past_value = past_kv
+            key = torch.cat((past_key, key), dim=-2)
+            value = torch.cat((past_value, value), dim=-2)
+        present_kv = (key, value)
         key = torch.repeat_interleave(key, self.queries_per_kv_head, dim=1)
         value = torch.repeat_interleave(value, self.queries_per_kv_head, dim=1)
 
@@ -78,11 +83,8 @@ class MiniLM(nn.Module):
         attention_scores = query @ transposed_key
         attention_scores = attention_scores / (self.head_dim ** 0.5)
 
-        all_positions = torch.ones(
-            sequence_length, sequence_length, dtype=torch.bool,
-            device=input_ids.device,
-        )
-        future_positions = all_positions.triu(diagonal=1)
+        key_positions = torch.arange(key.shape[-2], device=input_ids.device)
+        future_positions = key_positions[None, :] > positions[:, None]
         masked_scores = attention_scores.masked_fill(
             future_positions, float("-inf")
         )
@@ -110,7 +112,10 @@ class MiniLM(nn.Module):
 
         hidden_states = hidden_states + ffn_output
         output_states = self.final_norm(hidden_states)
-        return self.lm_head(output_states)
+        logits = self.lm_head(output_states)
+        if use_cache:
+            return logits, present_kv
+        return logits
 
 # 旋转位置编码（RoPE）函数
 def apply_rope(x, cos, sin):
