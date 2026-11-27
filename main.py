@@ -2,7 +2,7 @@ import torch
 from torch.nn import functional as F
 
 from model import MiniLM
-from data import encode_completion
+from data import encode, encode_completion
 
 vocabulary = ["<bos>", "我", "爱", "学习", "。", "你", "模型", "<eos>", "<pad>"]
 vocabulary_size = len(vocabulary)
@@ -11,10 +11,22 @@ token_to_id = {}
 for token_id, token in enumerate(vocabulary):
     token_to_id[token] = token_id
 
-ids, label_ids = encode_completion("我 爱", "学习 。", token_to_id)
-input_ids = torch.tensor([ids], dtype=torch.long)
+samples = [
+    ("我 爱", "学习 。"),
+    ("你 爱", "模型 。"),
+]
+
+input_rows = []
+label_rows = []
+
+for prompt, answer in samples:
+    ids, label_ids = encode_completion(prompt, answer, token_to_id)
+    input_rows.append(ids)
+    label_rows.append(label_ids)
+
+input_ids = torch.tensor(input_rows, dtype=torch.long)
 attention_mask = torch.ones_like(input_ids)
-labels = torch.tensor([label_ids], dtype=torch.long)
+labels = torch.tensor(label_rows, dtype=torch.long)
 
 print("input_ids：", input_ids)
 print("attention_mask：", attention_mask)
@@ -22,70 +34,54 @@ print("labels：", labels)
 
 torch.manual_seed(42)
 model = MiniLM(vocabulary_size, hidden_size=4, num_heads=2, num_kv_heads=1)
-optimizer = torch.optim.SGD(model.parameters(), lr=0.001)
+optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
 
-for step in range(1, 11):
+for step in range(1, 301):
     optimizer.zero_grad(set_to_none=True)
 
     logits = model(input_ids, attention_mask=attention_mask)
-    if step == 1:
-        print("训练 logits 形状：", logits.shape)
     prediction_logits = logits[:, :-1, :]
     target_ids = labels[:, 1:]
-
-    flat_logits = prediction_logits.reshape(-1, vocabulary_size)
-    flat_targets = target_ids.reshape(-1)
     loss = F.cross_entropy(
-        flat_logits, flat_targets, ignore_index=-100
+        prediction_logits.reshape(-1, vocabulary_size),
+        target_ids.reshape(-1),
+        ignore_index=-100,
     )
-
-    loss_value = loss.item()
-    if step == 1:
-        old_weight = model.gate_proj.weight[0, 0].item()
 
     loss.backward()
-
-    if step == 1:
-        gradient = model.gate_proj.weight.grad[0, 0].item()
-
     optimizer.step()
 
-    if step == 1:
-        new_weight = model.gate_proj.weight[0, 0].item()
-        print(f"权重：{old_weight:.7f} → {new_weight:.7f}，梯度：{gradient:+.7f}")
-    print(f"第{step:02d}轮 | 更新前loss：{loss_value:.6f}")
-
+    if step == 1 or step % 100 == 0:
+        print(f"第 {step} 步 | 更新前 loss：{loss.item():.6f}")
 
 model.eval()
-prompt_ids = input_ids[:1, :3]  # <bos> 我 爱
+correct = 0
 
-with torch.no_grad():
-    prompt_logits = model(prompt_ids)
 
-last_logits = prompt_logits[0, -1]
-predicted_id_tensor = torch.argmax(last_logits)
-predicted_id = predicted_id_tensor.item()
-predicted_token = vocabulary[predicted_id]
+def generate_completion(prompt, max_new_tokens=3):
+    sequence = encode(prompt, token_to_id)[:-1]  # 去掉提示末尾的 <eos>
+    generated_ids = []
 
-print("预测编号：", predicted_id)
-print("预测的下一个token：", predicted_token)
+    with torch.no_grad():
+        for _ in range(max_new_tokens):
+            prefix = torch.tensor([sequence], dtype=torch.long)
+            next_id = model(prefix)[0, -1].argmax().item()
 
-with torch.no_grad():
-    eval_logits = model(input_ids, attention_mask=attention_mask)
-    predicted_ids = eval_logits[:, :-1, :].argmax(dim=-1)
+            generated_ids.append(next_id)
+            sequence.append(next_id)
 
-expected_ids = labels[:, 1:]
-valid = expected_ids != -100
+            if next_id == token_to_id["<eos>"]:
+                break
 
-current_ids = input_ids[:, :-1][valid].tolist()
-predictions = predicted_ids[valid].tolist()
-expected = expected_ids[valid].tolist()
+    return generated_ids
 
-for current_id, predicted_id, expected_id in zip(current_ids, predictions, expected):
-    print(
-        f"{vocabulary[current_id]} → "
-        f"预测 {vocabulary[predicted_id]}，目标 {vocabulary[expected_id]}"
-    )
+for prompt, answer in samples:
+    generated_ids = generate_completion(prompt)
+    expected_ids = encode(answer, token_to_id)[1:]  # 去掉 <bos>，保留 <eos>
+    matched = generated_ids == expected_ids
+    correct += int(matched)
 
-correct = (predicted_ids[valid] == expected_ids[valid]).sum().item()
-print(f"训练位置命中：{correct}/{len(expected)}")
+    generated = " ".join(vocabulary[token_id] for token_id in generated_ids)
+    print(f"{prompt} → {generated} | {'命中' if matched else '未命中'}")
+
+print(f"训练样本完整命中：{correct}/{len(samples)}")        
