@@ -2,7 +2,8 @@ import torch
 from torch.nn import functional as F
 
 from model import MiniLM
-from data import encode, encode_completion
+from data import build_batch, encode
+from pathlib import Path
 
 vocabulary = ["<bos>", "我", "爱", "学习", "。", "你", "模型", "<eos>", "<pad>"]
 vocabulary_size = len(vocabulary)
@@ -16,17 +17,11 @@ samples = [
     ("你 爱", "模型 。"),
 ]
 
-input_rows = []
-label_rows = []
+texts = [prompt + " " + answer for prompt, answer in samples]
+input_ids, attention_mask, labels = build_batch(texts, token_to_id)
 
-for prompt, answer in samples:
-    ids, label_ids = encode_completion(prompt, answer, token_to_id)
-    input_rows.append(ids)
-    label_rows.append(label_ids)
-
-input_ids = torch.tensor(input_rows, dtype=torch.long)
-attention_mask = torch.ones_like(input_ids)
-labels = torch.tensor(label_rows, dtype=torch.long)
+print("右移对齐后的第一条目标：", labels[0, 1:])
+print("有效目标数：", (labels[:, 1:] != -100).sum().item())
 
 print("input_ids：", input_ids)
 print("attention_mask：", attention_mask)
@@ -53,6 +48,13 @@ for step in range(1, 301):
 
     if step == 1 or step % 100 == 0:
         print(f"第 {step} 步 | 更新前 loss：{loss.item():.6f}")
+
+run_dir = Path(__file__).resolve().parent / "runs" / "learning-06-pretrain"
+run_dir.mkdir(parents=True, exist_ok=True)
+
+weights_path = run_dir / "weights.pt"
+torch.save(model.state_dict(), weights_path)
+print(f"预训练权重已保存：{weights_path}")
 
 model.eval()
 correct = 0
