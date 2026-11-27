@@ -5,7 +5,17 @@ from model import MiniLM
 from data import encode, encode_completion
 from pathlib import Path
 from generation import generate_completion
+import argparse
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--steps", type=int, default=200)
+parser.add_argument("--resume", type=Path)
+parser.add_argument("--run-dir", type=Path)
+parser.add_argument("--momentum", type=float, default=0.0)
+args = parser.parse_args()
+
+if args.resume is not None and args.run_dir is None:
+    parser.error("续训时请用 --run-dir 指定新的结果目录")
 
 vocabulary = ["<bos>", "我", "爱", "学习", "。", "你", "模型", "<eos>", "<pad>"]
 vocabulary.extend(["<user>", "<assistant>", "<think>", "</think>"])
@@ -41,20 +51,43 @@ model_config = {
 }
 model = MiniLM(**model_config)
 
-pretrain_dir = Path(__file__).resolve().parent / "runs" / "learning-06-pretrain"
-weights = torch.load(pretrain_dir / "weights.pt", map_location="cpu", weights_only=True)
+checkpoint = None
 
-old_embedding = weights["embedding.weight"]
-role_rows = model.embedding.weight.detach()[old_embedding.shape[0]:]
-expanded_embedding = torch.cat((old_embedding, role_rows), dim=0)
+if args.resume is None:
+    pretrain_dir = Path(__file__).resolve().parent / "runs" / "learning-06-pretrain"
+    weights = torch.load(pretrain_dir / "weights.pt", map_location="cpu", weights_only=True)
 
-weights["embedding.weight"] = expanded_embedding
-weights["lm_head.weight"] = expanded_embedding
-model.load_state_dict(weights)
+    old_embedding = weights["embedding.weight"]
+    role_rows = model.embedding.weight.detach()[old_embedding.shape[0]:]
+    expanded_embedding = torch.cat((old_embedding, role_rows), dim=0)
 
-optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    weights["embedding.weight"] = expanded_embedding
+    weights["lm_head.weight"] = expanded_embedding
+    model.load_state_dict(weights)
+else:
+    checkpoint = torch.load(args.resume, map_location="cpu", weights_only=True)
+    if (
+        checkpoint["model_config"] != model_config
+        or checkpoint["vocabulary"] != vocabulary
+        or checkpoint["samples"] != samples
+    ):
+        raise ValueError("断点的模型配置、词表或训练样本与当前代码不一致")
+    model.load_state_dict(checkpoint["model_state_dict"])
 
-for step in range(1, 201):
+optimizer = torch.optim.SGD(model.parameters(), lr=0.1, momentum=args.momentum)
+start_step = 0
+
+if checkpoint is not None:
+    optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+    torch.set_rng_state(checkpoint["rng_state"])
+    start_step = checkpoint["step"]
+
+if args.steps <= start_step:
+    parser.error("--steps 必须大于断点里已完成的步数")
+if args.run_dir is not None:
+    args.run_dir.mkdir(parents=True, exist_ok=False)
+
+for step in range(start_step + 1, args.steps + 1):
     optimizer.zero_grad(set_to_none=True)
 
     logits = model(input_ids, attention_mask=attention_mask)
@@ -69,11 +102,28 @@ for step in range(1, 201):
     loss.backward()
     optimizer.step()
 
-    if step == 1 or step % 100 == 0:
-        print(f"第 {step} 步 | 更新前 loss：{loss.item():.6f}")
+    if args.run_dir is not None and (step % 100 == 0 or step == args.steps):
+        checkpoint_path = args.run_dir / f"step-{step:04d}.pt"
+        pending_path = checkpoint_path.with_suffix(".tmp")
+        torch.save(
+            {
+                "step": step,
+                "model_config": model_config,
+                "vocabulary": vocabulary,
+                "samples": samples,
+                "model_state_dict": model.state_dict(),
+                "optimizer_state_dict": optimizer.state_dict(),
+                "rng_state": torch.get_rng_state(),
+            },
+            pending_path,
+        )
+        pending_path.replace(checkpoint_path)
+        print(f"训练断点已保存：{checkpoint_path}")
 
-run_dir = Path(__file__).resolve().parent / "runs" / "learning-08-inference"
-run_dir.mkdir(parents=True, exist_ok=True)
+    if step == start_step + 1 or step % 100 == 0:
+        print(f"第 {step} 步 | 更新前 loss：{loss.item():.6f}")
+        
+run_dir = args.run_dir or (Path(__file__).resolve().parent / "runs" / "learning-08-inference")
 
 model_path = run_dir / "model.pt"
 torch.save(
@@ -88,8 +138,6 @@ print(f"推理文件已保存：{model_path}")
 
 model.eval()
 correct = 0
-
-
 
 for prompt, answer in samples:
     generated_ids = generate_completion(model, prompt, token_to_id)
