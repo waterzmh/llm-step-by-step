@@ -1,6 +1,6 @@
 import torch
 from torch import nn
-
+from torch.nn import functional as F
 
 class MiniLM(nn.Module):
     def __init__(
@@ -25,10 +25,18 @@ class MiniLM(nn.Module):
         kv_size = num_kv_heads * self.head_dim
 
         self.embedding = nn.Embedding(vocabulary_size, hidden_size)
+        self.attention_norm = nn.RMSNorm(hidden_size, eps=1e-6)
         self.q_proj = nn.Linear(hidden_size, hidden_size, bias=False)
         self.k_proj = nn.Linear(hidden_size, kv_size, bias=False)
         self.v_proj = nn.Linear(hidden_size, kv_size, bias=False)
 
+        ffn_hidden_size = hidden_size * 2
+        self.ffn_norm = nn.RMSNorm(hidden_size, eps=1e-6)
+        self.gate_proj = nn.Linear(hidden_size, ffn_hidden_size, bias=False)
+        self.up_proj = nn.Linear(hidden_size, ffn_hidden_size, bias=False)
+        self.down_proj = nn.Linear(ffn_hidden_size, hidden_size, bias=False)
+
+        self.final_norm = nn.RMSNorm(hidden_size, eps=1e-6)
         self.lm_head = nn.Linear(hidden_size, vocabulary_size, bias=False)
         self.lm_head.weight = self.embedding.weight
 
@@ -38,9 +46,10 @@ class MiniLM(nn.Module):
         kv_shape = (batch_size, sequence_length, self.num_kv_heads, self.head_dim)
         token_vectors = self.embedding(input_ids)
 
-        query = self.q_proj(token_vectors)
-        key = self.k_proj(token_vectors)
-        value = self.v_proj(token_vectors)
+        attention_input = self.attention_norm(token_vectors)
+        query = self.q_proj(attention_input)
+        key = self.k_proj(attention_input)
+        value = self.v_proj(attention_input)
 
         # [批次, 位置, 特征] → [批次, 头, 位置, 每头特征]
         query = query.reshape(head_shape).transpose(1, 2)
@@ -91,7 +100,17 @@ class MiniLM(nn.Module):
         # 先把位置轴换回来，再拼接同一位置的两个头。
         context = context.transpose(1, 2)
         context = context.reshape(batch_size, sequence_length, self.hidden_size)
-        return self.lm_head(context)
+        hidden_states = token_vectors + context
+
+        ffn_input = self.ffn_norm(hidden_states)
+        gate = F.silu(self.gate_proj(ffn_input))
+        up = self.up_proj(ffn_input)
+        gated_features = gate * up
+        ffn_output = self.down_proj(gated_features)
+
+        hidden_states = hidden_states + ffn_output
+        output_states = self.final_norm(hidden_states)
+        return self.lm_head(output_states)
 
 # 旋转位置编码（RoPE）函数
 def apply_rope(x, cos, sin):

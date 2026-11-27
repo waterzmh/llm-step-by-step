@@ -40,8 +40,19 @@ for step in range(1, 11):
     )
 
     loss_value = loss.item()
+    if step == 1:
+        old_weight = model.gate_proj.weight[0, 0].item()
+
     loss.backward()
+
+    if step == 1:
+        gradient = model.gate_proj.weight.grad[0, 0].item()
+
     optimizer.step()
+
+    if step == 1:
+        new_weight = model.gate_proj.weight[0, 0].item()
+        print(f"权重：{old_weight:.7f} → {new_weight:.7f}，梯度：{gradient:+.7f}")
     print(f"第{step:02d}轮 | 更新前loss：{loss_value:.6f}")
 
 
@@ -58,3 +69,23 @@ predicted_token = vocabulary[predicted_id]
 
 print("预测编号：", predicted_id)
 print("预测的下一个token：", predicted_token)
+
+with torch.no_grad():
+    eval_logits = model(input_ids, attention_mask=attention_mask)
+    predicted_ids = eval_logits[:, :-1, :].argmax(dim=-1)
+
+expected_ids = labels[:, 1:]
+valid = expected_ids != -100
+
+current_ids = input_ids[:, :-1][valid].tolist()
+predictions = predicted_ids[valid].tolist()
+expected = expected_ids[valid].tolist()
+
+for current_id, predicted_id, expected_id in zip(current_ids, predictions, expected):
+    print(
+        f"{vocabulary[current_id]} → "
+        f"预测 {vocabulary[predicted_id]}，目标 {vocabulary[expected_id]}"
+    )
+
+correct = (predicted_ids[valid] == expected_ids[valid]).sum().item()
+print(f"训练位置命中：{correct}/{len(expected)}")

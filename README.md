@@ -60,8 +60,16 @@ VS Code 使用 `Python: Select Interpreter`，选择本项目的 `.venv/bin/pyth
 
 ## 03｜Attention、RoPE 与 GQA
 
-当前分支：`03_attention_rope_gqa`，继承第 02 章提交 `6c67b39`。本章是第二部分的起点。
+对应分支：`03_attention_rope_gqa`，继承第 02 章提交 `6c67b39`。本章是第二部分的起点。
 
 - **继承了什么**：文本编码、续写标签、因果与 PAD 遮罩、10 轮 SGD 训练。
 - **本章新增什么**：先把单头注意力改为双头，再学习 RoPE 与 GQA。
 - **最短阅读顺序**：`main.py` 中的头数配置 → `model.py` 中的拆头、分头计算、合头 → 运行 `main.py`。
+
+## 04｜Decoder、损失与反向传播
+
+当前分支：`04_decoder_loss_backward`，继承第 03 章提交 `b30d207`。
+
+- **继承了什么**：文本编码、续写标签、因果注意力、RoPE 和 K/V 分组。
+- **本章新增什么**：先接注意力残差，再逐步补上归一化与前馈层，组成 Decoder 块。
+- **最短阅读顺序**：在 `model.py` 找到合头后的 `context`，把它和 `token_vectors` 相加，再用 `main.py` 运行。
