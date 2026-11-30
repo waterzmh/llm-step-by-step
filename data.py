@@ -1,4 +1,6 @@
 import torch
+from torch.nn.utils.rnn import pad_sequence
+import json
 
 def encode(text, token_to_id):
     tokens = text.split()
@@ -47,3 +49,21 @@ def encode_completion(prompt, completion, token_to_id):
     ids = prompt_ids + completion_ids
     labels = [-100] * len(prompt_ids) + completion_ids
     return ids, labels
+
+def load_completion_samples(path):
+    with path.open(encoding="utf-8") as file:
+        records = [json.loads(line) for line in file if line.strip()]
+    if not records:
+        raise ValueError(f"语料文件没有样本：{path}")
+    return [(row["prompt"], row["answer"]) for row in records]
+
+
+def pad_completion_batch(encoded_batch, pad_id):
+    input_rows = [torch.tensor(ids, dtype=torch.long) for ids, _ in encoded_batch]
+    label_rows = [torch.tensor(labels, dtype=torch.long) for _, labels in encoded_batch]
+    mask_rows = [torch.ones_like(ids) for ids in input_rows]
+
+    input_ids = pad_sequence(input_rows, batch_first=True, padding_value=pad_id)
+    attention_mask = pad_sequence(mask_rows, batch_first=True, padding_value=0)
+    labels = pad_sequence(label_rows, batch_first=True, padding_value=-100)
+    return input_ids, attention_mask, labels
