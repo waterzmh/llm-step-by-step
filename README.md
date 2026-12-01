@@ -25,7 +25,7 @@
 项目环境使用标准目录名 `.venv`。
 
 ```bash
-.venv/bin/python main.py --run-dir runs/learning-10-lora
+.venv/bin/python main.py --run-dir runs/learning-11-dpo
 ```
 
 依赖记录在 `requirements.txt`，安装到本项目环境：
@@ -83,10 +83,27 @@ VS Code 使用 `Python: Select Interpreter`，选择本项目的 `.venv/bin/pyth
 - **最短阅读顺序**：`lora.py` 的原投影与低秩支路 → `lora_demo.py` 的冻结、训练和回读 → `infer.py` 的适配器加载。
 
 ```bash
-.venv/bin/python main.py --run-dir runs/learning-10-lora
+.venv/bin/python lora_demo.py --run-dir runs/learning-10-lora
 .venv/bin/python infer.py "你 爱" --adapter runs/learning-10-lora/adapter.pt
 ```
 
 CPU 默认 20 步实测，训练 loss 从 0.428881 降到 0.336491。冻结参数逐元素一致，加载适配器前后的训练批次 logits 逐元素一致。固定验证集完整命中为 0/2 → 0/2。
 
 第 09 章的训练入口保存在 `train_sft.py`，沿用原来的参数调用。实验目录使用 `runs/learning-*`，每次运行选择一个新目录。
+
+## 11｜DPO 偏好优化与参考模型
+
+对应分支 `11_dpo_reference`，继承已验收的第 10 章。
+
+- **继承了什么**：MiniLM、模型包加载与导出、续写标签及 PAD 遮罩。
+- **本章新增什么**：同一提示配 `chosen` 和 `rejected`，分别计算策略模型与冻结参考模型的回答 log 概率之和。训练用两组偏好差之差构造 DPO loss。
+- **最短阅读顺序**：`corpus/preferences.jsonl` 的两对回答 → `scoring.py` 的下一词对齐、回答 mask 与 log 概率 → `dpo_train.py` 的四个分数、冻结参考与更新。
+
+```bash
+.venv/bin/python dpo_train.py --run-dir runs/learning-11-dpo
+.venv/bin/python infer.py "你 爱" --model-path runs/learning-11-dpo/model.pt
+```
+
+默认 CPU 30 步，平均相对偏好差从 0 升到 1.383971，DPO loss 从 0.693147 降到 0.626356。参考权重、分数和重载 logits 均逐元素核对。输出目录包含策略 `model.pt`、`reference.pt` 和记录两对回答前后分数的 `report.json`。
+
+算法来源见 [DPO 原论文](https://arxiv.org/abs/2305.18290)。
