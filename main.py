@@ -1,4 +1,4 @@
-from rl_train import main
+from moe_train import main
 
 
 if __name__ == "__main__":

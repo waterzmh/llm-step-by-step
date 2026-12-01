@@ -4,7 +4,8 @@ from torch.nn import functional as F
 
 class MiniLM(nn.Module):
     def __init__(
-        self, vocabulary_size, hidden_size, num_heads=1, num_kv_heads=None
+        self, vocabulary_size, hidden_size, num_heads=1, num_kv_heads=None,
+        moe_num_experts=None, moe_top_k=2, moe_aux_weight=0.01,
     ):
         super().__init__()
         if num_heads < 1 or hidden_size % num_heads != 0:
@@ -39,6 +40,12 @@ class MiniLM(nn.Module):
         self.final_norm = nn.RMSNorm(hidden_size, eps=1e-6)
         self.lm_head = nn.Linear(hidden_size, vocabulary_size, bias=False)
         self.lm_head.weight = self.embedding.weight
+
+        # 默认仍使用原三块 FFN 权重，旧 state_dict 可以严格加载。
+        self.moe = None
+        if moe_num_experts is not None:
+            from moe import convert_ffn_to_moe
+            convert_ffn_to_moe(self, moe_num_experts, moe_top_k, moe_aux_weight)
 
     def forward(self, input_ids, attention_mask=None, *, past_kv=None, use_cache=False):
         batch_size, sequence_length = input_ids.shape
@@ -105,10 +112,15 @@ class MiniLM(nn.Module):
         hidden_states = token_vectors + context
 
         ffn_input = self.ffn_norm(hidden_states)
-        gate = F.silu(self.gate_proj(ffn_input))
-        up = self.up_proj(ffn_input)
-        gated_features = gate * up
-        ffn_output = self.down_proj(gated_features)
+        if self.moe is None:
+            gate = F.silu(self.gate_proj(ffn_input))
+            up = self.up_proj(ffn_input)
+            gated_features = gate * up
+            ffn_output = self.down_proj(gated_features)
+        else:
+            # 有缓存时 mask 覆盖历史+当前位置，FFN 只处理当前输入。
+            token_mask = None if attention_mask is None else attention_mask[:, -sequence_length:]
+            ffn_output = self.moe(ffn_input, token_mask)
 
         hidden_states = hidden_states + ffn_output
         output_states = self.final_norm(hidden_states)

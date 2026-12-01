@@ -25,8 +25,7 @@
 项目环境使用标准目录名 `.venv`。
 
 ```bash
-.venv/bin/python main.py --algorithm ppo --run-dir runs/learning-12-ppo
-.venv/bin/python main.py --algorithm grpo --run-dir runs/learning-12-grpo
+.venv/bin/python main.py --run-dir runs/learning-13-moe
 ```
 
 依赖记录在 `requirements.txt`，安装到本项目环境：
@@ -128,3 +127,24 @@ CPU 默认 20 步实测，训练 loss 从 0.428881 降到 0.336491。冻结参�
 CPU 默认两轮实测，每轮各采样 24 条回答。PPO 命中 7/24、6/24，策略与价值网络均更新。GRPO 命中 7/24、7/24，策略参数也发生更新。两条路径的参考模型均保持冻结，导出模型的重载 logits 逐元素一致。采样命中用于核对奖励计算和更新过程。
 
 算法来源见 [PPO 原论文](https://arxiv.org/abs/1707.06347) 和 [DeepSeekMath 的 GRPO](https://arxiv.org/abs/2402.03300)。
+
+## 13｜MoE、训练工程与独立结业
+
+对应分支 `13_moe_engineering_graduation`，继承已验收的第 12 章。
+
+- **继承了什么**：MiniLM 的注意力、RoPE、GQA、KV cache、SwiGLU 前馈层、训练语料和模型包。已有的监督训练、LoRA、DPO 和 PPO/GRPO 脚本可以继续运行。
+- **本章新增什么**：把一个 SwiGLU 换为多个专家。router 给每个有效 token 打分，只执行该 token 选中的 Top-K 专家，再按权重合并输出。训练把多块 micro-batch 的梯度按整次更新的监督 token 数累积，最后一块照常结算。
+- **最短阅读顺序**：`model.py` 中 FFN 的进入位置 → `moe.py` 中的路由矩阵、Top-K 和加权汇合 → `moe_train.py` 的累积和模型回读 → `report.json` 的首个 token 路由、参数统计和梯度对照。
+
+```bash
+.venv/bin/python moe_train.py --run-dir runs/learning-13-moe
+.venv/bin/python infer.py "你 爱" --model-path runs/learning-13-moe/model.pt --kv-cache
+```
+
+默认从仓库自带的 SFT 推理包复制 SwiGLU。token 的隐藏维度仍为 4，每个专家沿用原前馈层的 96 个参数。3 个专家共 288 个参数，router 的 `[3, 4]` 权重另占 12 个，加上其余模块的 96 个，MoE 共 396 个参数。每 token 只调用 2 个专家，执行其中 192 个专家参数，另有 router 和共享模块。报告中的激活参数量用于说明计算路径，实际速度还取决于专家宽度、派发和硬件。
+
+默认实测完成 2 次优化器更新，监督 token 数分别为 12 和 6。对照实验将三个样本分成监督 token 数为 12、6 的两块，逐块反传和合成整批反传的交叉熵梯度最大绝对差约为 `5.96e-8`。负载均衡项使用各小批次的路由统计，梯度对照只比较交叉熵。保存和重载后 logits 逐元素一致。
+
+结业验收可以只改 `--micro-batch-size 2`，换一个输出目录。先预测 3 条样本会分成几块、触发几次优化器更新，再用报告里的 `supervised_tokens_per_micro_batch` 和 `updates` 核对。需要回顾训练恢复时，用第 08、09 章保留下来的 `train_sft.py`。
+
+稀疏专家的工程背景见 [DeepSpeed-MoE 论文](https://arxiv.org/abs/2201.05596)。
