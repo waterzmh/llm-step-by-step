@@ -1,10 +1,9 @@
 import argparse
 from pathlib import Path
 
-import torch
-
+from artifacts import DEFAULT_MODEL_PATH, load_model_package
 from generation import generate_completion
-from model import MiniLM
+from lora import load_q_adapter
 
 
 parser = argparse.ArgumentParser()
@@ -12,15 +11,15 @@ parser.add_argument("prompt")
 parser.add_argument("--trace", action="store_true")
 parser.add_argument("--kv-cache", action="store_true")
 parser.add_argument("--max-new-tokens", type=int, default=6)
+parser.add_argument("--model-path", type=Path, default=DEFAULT_MODEL_PATH)
+parser.add_argument("--adapter", type=Path)
 args = parser.parse_args()
 if args.max_new_tokens < 1:
     parser.error("--max-new-tokens 必须大于 0")
 
-run_dir = Path(__file__).resolve().parent / "runs" / "learning-08-inference"
-checkpoint = torch.load(run_dir / "model.pt", map_location="cpu", weights_only=True)
-
-model = MiniLM(**checkpoint["model_config"])
-model.load_state_dict(checkpoint["model_state_dict"])
+model, checkpoint = load_model_package(args.model_path)
+if args.adapter is not None:
+    load_q_adapter(args.adapter, model, args.model_path)
 model.eval()
 
 vocabulary = checkpoint["vocabulary"]

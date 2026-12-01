@@ -25,7 +25,7 @@
 项目环境使用标准目录名 `.venv`。
 
 ```bash
-.venv/bin/python main.py
+.venv/bin/python main.py --run-dir runs/learning-10-lora
 ```
 
 依赖记录在 `requirements.txt`，安装到本项目环境：
@@ -73,3 +73,20 @@ VS Code 使用 `Python: Select Interpreter`，选择本项目的 `.venv/bin/pyth
 - **继承了什么**：文本编码、续写标签、因果注意力、RoPE 和 K/V 分组。
 - **本章新增什么**：先接注意力残差，再逐步补上归一化与前馈层，组成 Decoder 块。
 - **最短阅读顺序**：在 `model.py` 找到合头后的 `context`，把它和 `token_vectors` 相加，再用 `main.py` 运行。
+
+## 10｜LoRA 低秩适配与参数冻结
+
+对应分支 `10_lora_freezing`，继承第 09 章 `995e932`。
+
+- **继承了什么**：MiniLM、已保存的 SFT 推理包、训练与验证语料、逐 token 生成。
+- **本章新增什么**：冻结基座，只优化 `q_proj` 的 rank-1 A、B 共 8 个元素。适配器保存目标层、rank、alpha、基座文件指纹和 A、B，回读后核对 logits。
+- **最短阅读顺序**：`lora.py` 的原投影与低秩支路 → `lora_demo.py` 的冻结、训练和回读 → `infer.py` 的适配器加载。
+
+```bash
+.venv/bin/python main.py --run-dir runs/learning-10-lora
+.venv/bin/python infer.py "你 爱" --adapter runs/learning-10-lora/adapter.pt
+```
+
+CPU 默认 20 步实测，训练 loss 从 0.428881 降到 0.336491。冻结参数逐元素一致，加载适配器前后的训练批次 logits 逐元素一致。固定验证集完整命中为 0/2 → 0/2。
+
+第 09 章的训练入口保存在 `train_sft.py`，沿用原来的参数调用。实验目录使用 `runs/learning-*`，每次运行选择一个新目录。
