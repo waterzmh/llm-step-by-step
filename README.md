@@ -25,7 +25,8 @@
 项目环境使用标准目录名 `.venv`。
 
 ```bash
-.venv/bin/python main.py --run-dir runs/learning-11-dpo
+.venv/bin/python main.py --algorithm ppo --run-dir runs/learning-12-ppo
+.venv/bin/python main.py --algorithm grpo --run-dir runs/learning-12-grpo
 ```
 
 依赖记录在 `requirements.txt`，安装到本项目环境：
@@ -107,3 +108,23 @@ CPU 默认 20 步实测，训练 loss 从 0.428881 降到 0.336491。冻结参�
 默认 CPU 30 步，平均相对偏好差从 0 升到 1.383971，DPO loss 从 0.693147 降到 0.626356。参考权重、分数和重载 logits 均逐元素核对。输出目录包含策略 `model.pt`、`reference.pt` 和记录两对回答前后分数的 `report.json`。
 
 算法来源见 [DPO 原论文](https://arxiv.org/abs/2305.18290)。
+
+## 12｜PPO、GRPO 与奖励机制
+
+对应分支 `12_ppo_grpo_rewards`，继承已验收的第 11 章。
+
+- **继承了什么**：MiniLM 推理包、下一 token 对齐、回答位置的 log 概率和固定参考模型。
+- **本章新增什么**：每题从当前策略采样多条回答，完整序列与标准答案一致时奖励为 1。PPO 用独立价值网络估计生成前缀的预期回报，GRPO 用同题采样回答的组内奖励计算优势。两条路径都固定采样时的 log 概率，多轮更新时裁剪新旧策略的概率比，并记录实际梯度和参考策略 KL。
+- **最短阅读顺序**：`rl_rollout.py` 的采样与奖励 → `rl_train.py` 的 PPO/GRPO 优势 → 同一脚本中的概率比与参数更新 → `report.json` 的每条采样和各轮指标。
+
+```bash
+.venv/bin/python rl_train.py --algorithm ppo --run-dir runs/learning-12-ppo
+.venv/bin/python rl_train.py --algorithm grpo --run-dir runs/learning-12-grpo
+.venv/bin/python infer.py "你 爱" --model-path runs/learning-12-grpo/model.pt --kv-cache
+```
+
+两种算法默认从同一个仓库自带的 SFT 推理包开始，固定种子和采样规格，便于对照。也可以通过 `--model-path` 显式选择第 11 章导出的策略。默认每题 8 条回答，每批采样后更新 4 轮。PPO 把终止奖励用作每个生成动作的回报，GRPO 给组内奖励完全相同的回答分配零优势。每个目录包含可直接推理的 `model.pt` 和 `report.json`，PPO 还保存 `critic.pt`。
+
+CPU 默认两轮实测，每轮各采样 24 条回答。PPO 命中 7/24、6/24，策略与价值网络均更新。GRPO 命中 7/24、7/24，策略参数也发生更新。两条路径的参考模型均保持冻结，导出模型的重载 logits 逐元素一致。采样命中用于核对奖励计算和更新过程。
+
+算法来源见 [PPO 原论文](https://arxiv.org/abs/1707.06347) 和 [DeepSeekMath 的 GRPO](https://arxiv.org/abs/2402.03300)。

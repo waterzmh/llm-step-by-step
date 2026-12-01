@@ -1,4 +1,4 @@
-from dpo_train import main
+from rl_train import main
 
 
 if __name__ == "__main__":
