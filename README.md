@@ -25,7 +25,7 @@
 项目环境使用标准目录名 `.venv`。
 
 ```bash
-.venv/bin/python main.py --run-dir runs/learning-13-moe
+.venv/bin/python serve.py
 ```
 
 依赖记录在 `requirements.txt`，安装到本项目环境：
@@ -148,3 +148,34 @@ CPU 默认两轮实测，每轮各采样 24 条回答。PPO 命中 7/24、6/24�
 结业验收可以只改 `--micro-batch-size 2`，换一个输出目录。先预测 3 条样本会分成几块、触发几次优化器更新，再用报告里的 `supervised_tokens_per_micro_batch` 和 `updates` 核对。需要回顾训练恢复时，用第 08、09 章保留下来的 `train_sft.py`。
 
 稀疏专家的工程背景见 [DeepSpeed-MoE 论文](https://arxiv.org/abs/2201.05596)。
+
+## 14｜把 MiniLM 封成 HTTP 服务
+
+对应分支 `14_serve_minilm`，继承第 13 章的 `8220bee`。
+
+- **继承了什么**：课程模型包加载器、MiniLM 和带 KV cache 的 `generate_completion()`。
+- **本章新增什么**：`serve.py` 启动时加载一次权重，每次 HTTP 请求把一条用户消息交给原来的生成循环，再返回文本和结束原因。
+- **最短阅读顺序**：`serve.py` 的 `lifespan()` → `ChatRequest` → `chat_completions()` 中的 `generate_completion()` → 返回体里的 `choices`。
+
+在第一个终端启动服务。默认使用课程自带的推理包，也可以用 `--model-path` 加载第 13 章导出的 MoE 模型包。
+
+```bash
+.venv/bin/python serve.py
+```
+
+在第二个终端对照两种调用方式。
+
+```bash
+.venv/bin/python infer.py "你 爱" --kv-cache
+curl -sS 'http://127.0.0.1:8000/v1/chat/completions' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"minilm","messages":[{"role":"user","content":"你 爱"}],"max_tokens":6}'
+```
+
+读取 HTTP 响应的 `choices[0].message.content`，它和命令行输出相同。课程用空格切词，示例里的 `你 爱` 有一个空格。HTTP 文本保留课程输出里的 `<eos>`，此时 `finish_reason` 为 `stop`。
+
+保持服务进程运行，再发一次请求，观察两次请求共用一次“模型已加载”日志。模型由进程共享，每次调用 `generate_completion()` 自己从 `past_kv = None` 开始。首版每次只执行一个生成调用。
+
+练习时只改 `max_tokens` 为 `1`。先预测还会生成哪些 token，以及 `finish_reason` 会变成什么，再重发请求验证。
+
+启动加载使用 [FastAPI lifespan](https://fastapi.tiangolo.com/advanced/events/)。
