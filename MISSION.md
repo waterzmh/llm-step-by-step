@@ -10,7 +10,7 @@
 ## Constraints
 - 用户要求暂不输出HTML；讲解与手敲步骤直接放聊天。
 - 每次一个可运行小增量；Python与PyTorch结合当前代码解释。
-- 使用01_build_first_update分支和本项目.venv；保留用户已有改动。
+- 使用当前章节分支和本项目.venv；保留用户已有改动。
 - 只按用户回答和操作记录理解程度。
 
 ## Out of scope

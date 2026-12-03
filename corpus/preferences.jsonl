@@ -1,0 +1,2 @@
+{"prompt":"<user> 我 爱 <assistant>","chosen":"<think> 我 </think> 学习 。","rejected":"<think> 我 </think> 模型 。"}
+{"prompt":"<user> 你 爱 模型 。 你 爱 <assistant>","chosen":"<think> 你 </think> 模型 。","rejected":"<think> 你 </think> 学习 。"}
