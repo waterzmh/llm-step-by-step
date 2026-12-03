@@ -222,3 +222,42 @@ mvn -q -f java-client/pom.xml compile exec:java \
 本机使用官方 Qwen2.5-0.5B-Instruct 的 Q4_K_M 权重，下载后核对 SHA-256。同样发 `你 爱` 且 `max_tokens=1`，MiniLM 实测返回 `<think>`，Qwen 实测返回 `我`，两边的结束原因都是 `length`。Qwen 对 `用中文简短问候我。` 的实测回答是 `你好！`，结束原因是 `stop`。 [官方 GGUF 权重](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_k_m.gguf)
 
 相关说明见 [JDK HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html) 和 [llama.cpp HTTP API](https://raw.githubusercontent.com/ggml-org/llama.cpp/master/tools/server/README.md)。
+
+## 16｜用 SSE 逐 token 返回
+
+对应分支 `16_sse_streaming`，继承第 15 章的 MiniLM HTTP 服务和 Java 客户端。
+
+- **继承了什么**：同一个 `POST /v1/chat/completions`、请求字段、生成循环和每次生成自己的 KV cache。
+- **本节新增什么**：请求加 `"stream": true` 后，`iter_completion()` 每算出一个 token 就 `yield`。服务把它写成一个 SSE 事件，Java 读到完整事件后打印该段文字。
+- **最短阅读顺序**：`generation.py` 的 `yield next_id` → `serve.py` 的 `stream_completion()` → `ChatClient.java` 中的流读取与打印。
+
+先在第 16 章目录开启服务。
+
+```bash
+.venv/bin/python serve.py
+```
+
+在另一个终端先查看原始 SSE。
+
+```bash
+curl -sSN 'http://127.0.0.1:8000/v1/chat/completions' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"minilm","messages":[{"role":"user","content":"你 爱"}],"max_tokens":6,"stream":true}'
+```
+
+每条事件以 `data:` 开头，以空行结束。文字增量在 `choices[0].delta.content`。保留各段开头的空格，合起来与第 15 章的完整回答一致。生成结束时，服务先发带 `finish_reason` 的事件，再发 `data: [DONE]`。
+
+再用 Java 复现，把 `--stream` 放在第五个参数。
+
+```bash
+mvn -q -f java-client/pom.xml compile exec:java \
+  -Dexec.args='http://127.0.0.1:8000 minilm "你 爱" 6 --stream'
+```
+
+`past_kv` 是生成器内部的局部变量，每次调用都从 `None` 开始。每个请求自己的生成器在两次 `yield` 之间保留它。服务只在取下一个 token 时获取模型锁，向客户端发事件时已经释放锁。
+
+本机实测生成 6 个 token 时，SSE 文字拼接与普通 JSON、命令行输出一致。另用测试中的暂停点在第一段之后拦住生成，确认 Java 已打印第一段，再让服务继续生成。
+
+**练习**：把 `max_tokens` 从 `6` 改成 `1`。数一数有文字的事件，再核对最后的 `finish_reason`。
+
+相关说明见 [SSE 事件格式](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation) 和 [StreamingResponse](https://starlette.dev/responses/#streamingresponse)。
