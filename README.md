@@ -179,3 +179,46 @@ curl -sS 'http://127.0.0.1:8000/v1/chat/completions' \
 练习时只改 `max_tokens` 为 `1`。先预测还会生成哪些 token，以及 `finish_reason` 会变成什么，再重发请求验证。
 
 启动加载使用 [FastAPI lifespan](https://fastapi.tiangolo.com/advanced/events/)。
+
+## 15｜Java 客户端接入 MiniLM 和真实模型
+
+对应分支 `15_java_model_client`，继承第 14 章的 HTTP 接口。
+
+- **继承了什么**：`POST /v1/chat/completions`、`model`、`messages` 和 `max_tokens` 请求字段，以及 `choices` 响应。
+- **本章新增什么**：一个 Java 17 命令行客户端。用 Jackson 序列化请求，用 JDK 的 `HttpClient` 发送，再读取第一条回答的 `message.content` 和 `finish_reason`。
+- **最短阅读顺序**：`java-client` 中 `ChatClient.java` 的 `body` → `HttpRequest` → `client.send()` → `choices[0]`。
+
+先在第 14 章的终端保持模型服务运行。
+
+```bash
+.venv/bin/python serve.py
+```
+
+在第 15 章目录用 Java 复现上节课 `max_tokens=1` 的请求。四个参数依次是服务地址、模型名、提示词、新 token 上限。
+
+```bash
+mvn -q -f java-client/pom.xml compile exec:java \
+  -Dexec.args='http://127.0.0.1:8000 minilm "你 爱" 1'
+```
+
+预期打印 `<think>` 和 `finish_reason=length`。把最后一个参数改为 `6`，就能看到完整回答和 `finish_reason=stop`。
+
+再开一个终端，用 llama.cpp 启动 Qwen。`--alias qwen-local` 给服务里的模型起一个固定名字。首次启动会下载官方约 491 MB 的 `Q4_K_M` 文件。
+
+```bash
+llama serve -hf Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M --no-mmproj \
+  --host 127.0.0.1 --port 8080 --alias qwen-local --ctx-size 1024 --parallel 1 --temp 0
+```
+
+用同一个客户端和相同的提示词重发请求，只换地址和模型名。
+
+```bash
+mvn -q -f java-client/pom.xml compile exec:java \
+  -Dexec.args='http://127.0.0.1:8080 qwen-local "你 爱" 1'
+```
+
+验收看 Java 是否仍能按原来的 JSON 路径取到结果。两个模型的词表和权重不同，实际生成的文字由各自的模型决定。也可以给 Qwen 发送一个完整问题，适当提高 `max_tokens` 后观察一段回答。
+
+本机使用官方 Qwen2.5-0.5B-Instruct 的 Q4_K_M 权重，下载后核对 SHA-256。同样发 `你 爱` 且 `max_tokens=1`，MiniLM 实测返回 `<think>`，Qwen 实测返回 `我`，两边的结束原因都是 `length`。Qwen 对 `用中文简短问候我。` 的实测回答是 `你好！`，结束原因是 `stop`。 [官方 GGUF 权重](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_k_m.gguf)
+
+相关说明见 [JDK HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html) 和 [llama.cpp HTTP API](https://raw.githubusercontent.com/ggml-org/llama.cpp/master/tools/server/README.md)。
